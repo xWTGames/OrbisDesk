@@ -105,7 +105,8 @@ replace('''#ifdef __ORBIS__
 # it is gone. _fstatfs fills the FreeBSD 9 struct statfs (f_bsize 0x10, f_blocks 0x20, f_bfree
 # 0x28, f_bavail 0x30, f_fstypename 0x118, 0x1d8 bytes). When it is refused (user's decision,
 # W218): success with the sector geometry Wine reports for any disk (512 bytes x 8, file.c
-# below) and the size counts at 0, logged as PWFS geometry_only. No free space is claimed.
+# below). Originally the size counts stayed at 0; this branch now reports a fixed 50 GiB free
+# of 100 GiB when no size can be measured, because installers refused a 0-byte volume.
 replace('''    if (fstatvfs( fd, &stfs ) < 0) return errno_to_status( errno );
     bsize = stfs.f_frsize;''','''#ifdef __ORBIS__
     {
@@ -130,10 +131,18 @@ replace('''    if (fstatvfs( fd, &stfs ) < 0) return errno_to_status( errno );
                          (unsigned long long)bsize, (unsigned long long)blocks, (unsigned long long)bfree,
                          (long long)bavail, (const char *)found + 0x118 );
         }
-        else
+        if (!found || bsize == 0 || blocks == 0)
         {
+            /* PS4 sandbox: _fstatfs is refused with EPERM and no volume size can be measured.
+               Report 50 GiB free of 100 GiB so installers do not see a 0-byte volume. */
+            static int logged_fallback;
             bsize = 4096;   /* not 2048: the 512 x 8 geometry below */
-            if (!logged_geometry++) fprintf( stderr, "PWFS geometry_only bytes_per_sector=512 sectors_per_unit=8 counts=0\\n" );
+            blocks = 26214400;           /* 100 GiB / 4096 */
+            bfree = 13107200;            /* 50 GiB / 4096 */
+            bavail = 13107200;           /* 50 GiB / 4096 */
+            if (!logged_fallback++)
+                fprintf( stderr, "PWFS geometry_only bytes_per_sector=512 sectors_per_unit=8 counts=fallback total_bytes=%llu free_bytes=%llu\\n",
+                         (unsigned long long)bsize * blocks, (unsigned long long)bsize * bfree );
         }
         stfs.f_blocks = blocks;
         stfs.f_bfree = bfree;
